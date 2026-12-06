@@ -245,14 +245,19 @@ func handOffToSPN(f *flow, appConn net.Conn, idleTimeout time.Duration) bool {
 type idleConn struct {
 	net.Conn
 
-	timeout    time.Duration
+	timeout time.Duration
+	// start anchors lastActive on the monotonic clock. A wall-clock stamp
+	// would read as the future after the clock is set back, and the flow
+	// would then wait that much longer to close.
+	start time.Time
+	// lastActive is the time since start of the last read or write.
 	lastActive atomic.Int64
 	timer      *time.Timer
 	closed     atomic.Bool
 }
 
 func newIdleConn(c net.Conn, timeout time.Duration) *idleConn {
-	ic := &idleConn{Conn: c, timeout: timeout}
+	ic := &idleConn{Conn: c, timeout: timeout, start: time.Now()}
 	ic.touch()
 	// Create stopped, so check never sees a nil timer.
 	ic.timer = time.AfterFunc(time.Hour, ic.check)
@@ -263,14 +268,18 @@ func newIdleConn(c net.Conn, timeout time.Duration) *idleConn {
 }
 
 func (c *idleConn) touch() {
-	c.lastActive.Store(time.Now().UnixNano())
+	c.lastActive.Store(int64(time.Since(c.start)))
+}
+
+func (c *idleConn) idleFor() time.Duration {
+	return max(time.Since(c.start)-time.Duration(c.lastActive.Load()), 0)
 }
 
 func (c *idleConn) check() {
 	if c.closed.Load() {
 		return
 	}
-	idle := time.Since(time.Unix(0, c.lastActive.Load()))
+	idle := c.idleFor()
 	if idle >= c.timeout {
 		log.Tracef("atun: closing flow idle for %s", idle.Round(time.Second))
 		_ = c.Close()

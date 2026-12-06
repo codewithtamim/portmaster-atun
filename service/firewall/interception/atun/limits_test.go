@@ -296,6 +296,28 @@ func TestIdleConnClosesFlow(t *testing.T) {
 	}
 }
 
+// The idle time is measured on the monotonic clock, so setting the wall clock
+// back cannot push the close time out.
+func TestIdleConnMeasuresOnTheMonotonicClock(t *testing.T) {
+	appSide, peer := net.Pipe()
+	t.Cleanup(func() { _ = appSide.Close(); _ = peer.Close() })
+
+	ic := newIdleConn(appSide, time.Hour)
+	t.Cleanup(func() { _ = ic.Close() })
+
+	if got := ic.lastActive.Load(); got < 0 || got > int64(time.Minute) {
+		t.Fatalf("lastActive = %d, want a small offset from the start, not a wall-clock stamp", got)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if idle := ic.idleFor(); idle < 40*time.Millisecond || idle > 5*time.Second {
+		t.Errorf("idleFor = %s after 50ms without traffic", idle)
+	}
+	ic.touch()
+	if idle := ic.idleFor(); idle > 40*time.Millisecond {
+		t.Errorf("idleFor = %s right after activity", idle)
+	}
+}
+
 func testSession(t *testing.T, packets chan pmpacket.Packet) *stackSession {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
