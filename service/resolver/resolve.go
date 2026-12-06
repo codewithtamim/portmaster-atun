@@ -487,6 +487,7 @@ func resolveAndCache(ctx context.Context, q *Query, oldCache *RRCache) (rrCache 
 			default:
 				resolver.Conn.ReportFailure()
 				failureReported = true
+				platformNoteQueryError(err)
 				log.Tracer(ctx).Warningf("resolver: query to %s failed: %s", resolver.Info.ID(), err)
 				continue
 			}
