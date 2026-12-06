@@ -705,6 +705,12 @@ func (db *Database) Save(ctx context.Context, conn Conn, enableHistory bool) err
 	}
 
 	for _, dbName := range dbNames {
+		if dbName == HistoryDatabase {
+			if err := db.keepSupersededHistoryRow(values); err != nil {
+				return err
+			}
+		}
+
 		sql := fmt.Sprintf(
 			`INSERT INTO %s.connections (%s)
 				VALUES(%s)
