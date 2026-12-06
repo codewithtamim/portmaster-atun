@@ -18,3 +18,12 @@ func AccountChanged() <-chan struct{} {
 	})
 	return changed
 }
+
+// WatchAccount calls fn at every sign-in, sign-out and account refresh, until
+// the module stops.
+func WatchAccount(fn func()) {
+	module.EventAccountUpdate.AddCallback("watch account change", func(*mgr.WorkerCtx, struct{}) (bool, error) {
+		fn()
+		return false, nil
+	})
+}

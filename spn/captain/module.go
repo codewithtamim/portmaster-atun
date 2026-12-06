@@ -174,6 +174,7 @@ func start() error {
 	// client + home hub manager
 	if conf.Client() {
 		module.mgr.Go("client manager", clientManager)
+		watchAccountChanges()
 
 		// Reset failing hubs when the network changes while not connected.
 		module.instance.NetEnv().EventNetworkChange.AddCallback("reset failing hubs", func(_ *mgr.WorkerCtx, _ struct{}) (bool, error) {

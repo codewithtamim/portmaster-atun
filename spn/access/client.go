@@ -279,7 +279,7 @@ func Login(username, password string) (user *UserRecord, code int, err error) {
 		enableSPN()
 	}
 
-	log.Infof("spn/access: logged in as %q on device %q", user.Username, user.Device.Name)
+	logLoggedIn(user)
 	return user, resp.StatusCode, nil
 }
 

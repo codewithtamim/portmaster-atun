@@ -63,3 +63,10 @@ func profileRefreshError(err error, code int) error {
 		return err
 	}
 }
+
+// logLoggedIn leaves the username and device name out of the log. The log goes
+// to logcat on Android, which anyone with adb access reads and which ends up in
+// bug reports.
+func logLoggedIn(*UserRecord) {
+	log.Infof("spn/access: logged in")
+}
