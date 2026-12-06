@@ -13,8 +13,16 @@ import (
 // Whole words only, so names that merely contain a word stay unaffected.
 var securityWords = regexp.MustCompile(`(?i)\b(malware|malicious|phishing)\b`)
 
+// mixedWords mark a list that also blocks ads or trackers. Such a list calls
+// itself "ads and malware" and files popular sites under it, like t.co and
+// Spotify's servers, so a match on it alone is no sign of malware. Without
+// this, the unbreak list could not lift the blocks of the default mixed
+// lists, and the sites it exists to keep working stayed broken.
+var mixedWords = regexp.MustCompile(`(?i)\b(ads?|adverts?|advertis\w*|trackers?|tracking|analytics|telemetry|anti-adblock)\b`)
+
 // ResolveSecurityListIDs returns the source IDs of categoryIDs, plus every
-// source whose name or description says it blocks malware or phishing.
+// source whose name or description says it blocks malware or phishing and
+// does not also block ads or trackers.
 func ResolveSecurityListIDs(categoryIDs []string) ([]string, error) {
 	ids, err := ResolveListIDs(categoryIDs)
 	if err != nil {
@@ -28,7 +36,8 @@ func ResolveSecurityListIDs(categoryIDs []string) ([]string, error) {
 }
 
 // appendSecuritySources adds the sources of index that describe themselves as
-// blocking malware or phishing to ids, without duplicates, sorted.
+// blocking malware or phishing, and nothing else, to ids, without duplicates,
+// sorted.
 func appendSecuritySources(ids []string, index *ListIndexFile) []string {
 	index.RLock()
 	defer index.RUnlock()
@@ -38,7 +47,8 @@ func appendSecuritySources(ids []string, index *ListIndexFile) []string {
 		set[id] = struct{}{}
 	}
 	for _, source := range index.Sources {
-		if securityWords.MatchString(source.Name) || securityWords.MatchString(source.Description) {
+		text := source.Name + " " + source.Description
+		if securityWords.MatchString(text) && !mixedWords.MatchString(text) {
 			set[source.ID] = struct{}{}
 		}
 	}
