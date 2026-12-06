@@ -29,6 +29,13 @@ const (
 
 	minBackoff = time.Second
 	maxBackoff = time.Minute
+
+	// A wake is acted on once no further wake arrived for wakeSettle, but no
+	// later than wakeSettleMax after the first. Tapping between routes asks for
+	// the device to go down and up on every tap; only the last tap counts, and
+	// each bring-up is a new handshake with the provider.
+	wakeSettle    = 1500 * time.Millisecond
+	wakeSettleMax = 5 * time.Second
 )
 
 // supervisor owns the device. It is the only thing that starts, stops or
@@ -45,9 +52,34 @@ func (w *WireGuard) supervisor(ctx *mgr.WorkerCtx) error {
 			return nil
 		case <-w.wake:
 			stopTimer(timer)
+			if !settleWakes(ctx.Done(), w.wake, wakeSettle, wakeSettleMax) {
+				return nil
+			}
 		case <-timer.C:
 		}
 		timer.Reset(w.step(ctx))
+	}
+}
+
+// settleWakes waits until no wake arrived for quiet, or maxWait passed since
+// the call, and reports false if done closed meanwhile.
+func settleWakes(done, wake <-chan struct{}, quiet, maxWait time.Duration) bool {
+	deadline := time.NewTimer(maxWait)
+	defer deadline.Stop()
+	settle := time.NewTimer(quiet)
+	defer settle.Stop()
+	for {
+		select {
+		case <-done:
+			return false
+		case <-deadline.C:
+			return true
+		case <-settle.C:
+			return true
+		case <-wake:
+			stopTimer(settle)
+			settle.Reset(quiet)
+		}
 	}
 }
 
