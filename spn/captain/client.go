@@ -148,6 +148,7 @@ reconnect:
 		}
 
 		log.Info("spn/captain: client is ready")
+		clientRetryReset()
 		ready.Set()
 		netenv.ConnectedToSPN.Set()
 

@@ -9,3 +9,6 @@ import "time"
 func clientRetryWait() (time.Duration, <-chan struct{}) {
 	return clientRetryConnectBackoffDuration, nil
 }
+
+// clientRetryReset has nothing to reset: the wait on desktop is fixed.
+func clientRetryReset() {}
