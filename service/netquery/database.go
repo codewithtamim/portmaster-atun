@@ -327,6 +327,10 @@ func (db *Database) ApplyMigrations() error {
 		}
 	}
 
+	if err := db.installHistoryCutoff(); err != nil {
+		return err
+	}
+
 	bwSchema := `CREATE TABLE IF NOT EXISTS main.bandwidth (
 		conn_id TEXT NOT NULL,
 		time INTEGER NOT NULL,
@@ -462,16 +466,22 @@ func (db *Database) Cleanup(ctx context.Context, threshold time.Time) (int, erro
 // RemoveAllHistoryData removes all connections from the history database.
 func (db *Database) RemoveAllHistoryData(ctx context.Context) error {
 	query := fmt.Sprintf("DELETE FROM %s.connections", HistoryDatabase)
-	return db.ExecuteWrite(ctx, query)
+	if err := db.ExecuteWrite(ctx, query); err != nil {
+		return err
+	}
+	return db.recordHistoryCutoff(ctx, "")
 }
 
 // RemoveHistoryForProfile removes all connections from the history database
 // for a given profile ID (source/id).
 func (db *Database) RemoveHistoryForProfile(ctx context.Context, profileID string) error {
 	query := fmt.Sprintf("DELETE FROM %s.connections WHERE profile = :profile", HistoryDatabase)
-	return db.ExecuteWrite(ctx, query, orm.WithNamedArgs(map[string]any{
+	if err := db.ExecuteWrite(ctx, query, orm.WithNamedArgs(map[string]any{
 		":profile": profileID,
-	}))
+	})); err != nil {
+		return err
+	}
+	return db.recordHistoryCutoff(ctx, profileID)
 }
 
 // MigrateProfileID migrates the given profile IDs in the history database.
