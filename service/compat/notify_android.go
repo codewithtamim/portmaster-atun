@@ -15,6 +15,10 @@ import (
 
 const secureDNSQuietPeriod = 30 * time.Second
 
+// androidFirstAppUID is the first user id of an installed app. Lower ids are
+// the system.
+const androidFirstAppUID = 10000
+
 // secureDNSSkippedIssue is an app using its own secure DNS while blocking it
 // is off (the Android default): the lookups go through unfiltered.
 // secureDNSBypassIssue is the blocked case.
@@ -68,6 +72,13 @@ func deliverSecureDNSImmediately(issue *appIssue, proc *process.Process, eventID
 	if proc == nil {
 		return false
 	}
+	// Android itself, not an app: its Private DNS. The app watches that
+	// setting and says so, and an app-style warning would send the person
+	// looking for a setting that does not exist.
+	system := proc.UserID < androidFirstAppUID
+	if system && issue == secureDNSSkippedIssue {
+		return true
+	}
 	name := notifyAppName(proc)
 	switch issue {
 	case secureDNSSkippedIssue:
@@ -77,6 +88,14 @@ func deliverSecureDNSImmediately(issue *appIssue, proc *process.Process, eventID
 			"Lookups from the app "+name+" skip Portmaster. Turn off secure DNS in that app.",
 		)
 	case secureDNSBypassIssue:
+		if system {
+			anotif.Deliver(
+				eventID,
+				"Portmaster blocked Android's Private DNS",
+				"No app can look up names while Android's Private DNS is on and Portmaster blocks secure DNS. Turn Private DNS off in Android's network settings.",
+			)
+			break
+		}
 		anotif.Deliver(
 			eventID,
 			"Portmaster blocked the secure DNS of app "+name,
