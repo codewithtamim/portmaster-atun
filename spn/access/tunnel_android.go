@@ -9,6 +9,7 @@ import (
 
 	"github.com/safing/portmaster/base/config"
 	"github.com/safing/portmaster/base/log"
+	"github.com/safing/portmaster/service/mgr"
 	"github.com/safing/portmaster/spn/conf"
 )
 
@@ -65,9 +66,52 @@ func applySPNState() {
 	}
 	if spnWanted(config.GetAsBool("spn/enable", false)()) {
 		log.Info("spn: tunnel is up, starting SPN")
-		module.mgr.Go("ensure SPN is started", module.instance.SPNGroup().EnsureStartedWorker)
+		ensureSPNState(true)
 	} else {
 		log.Info("spn: tunnel is down, stopping SPN")
-		module.mgr.Go("ensure SPN is stopped", module.instance.SPNGroup().EnsureStoppedWorker)
+		ensureSPNState(false)
+	}
+}
+
+// spnApplyLock lets one worker at a time start or stop the SPN group.
+var spnApplyLock sync.Mutex
+
+// ensureSPNState brings the SPN group to the wanted state. The argument is
+// only the state that was wanted when the change came in: starts and stops
+// queued by quick changes would otherwise finish in any order, and a stop
+// queued first could end after a later start and leave the SPN off while it
+// is enabled. Each worker therefore takes its turn and applies what is wanted
+// by then.
+func ensureSPNState(_ bool) {
+	group := module.instance.SPNGroup()
+	module.mgr.Go("apply SPN state", func(w *mgr.WorkerCtx) error {
+		return reconcileSPN(w, currentSPNWanted, group.EnsureStartedWorker, group.EnsureStoppedWorker)
+	})
+}
+
+func currentSPNWanted() bool {
+	return spnWanted(config.GetAsBool("spn/enable", false)())
+}
+
+// reconcileSPN starts or stops the SPN until the state it reached is still
+// the wanted one, so a change that came in while it worked is not lost.
+func reconcileSPN(w *mgr.WorkerCtx, wanted func() bool, start, stop func(*mgr.WorkerCtx) error) error {
+	spnApplyLock.Lock()
+	defer spnApplyLock.Unlock()
+
+	for {
+		want := wanted()
+		var err error
+		if want {
+			err = start(w)
+		} else {
+			err = stop(w)
+		}
+		if err != nil {
+			return err
+		}
+		if wanted() == want {
+			return nil
+		}
 	}
 }
