@@ -570,7 +570,7 @@ func (db *Database) CleanupHistory(ctx context.Context) error {
 		// TODO: count cleared connections
 		threshold := time.Now().Add(-1 * time.Duration(retentionDays) * time.Hour * 24)
 		if err := db.ExecuteWrite(ctx,
-			"DELETE FROM history.connections WHERE profile = :profile AND active = FALSE AND datetime(started) < datetime(:threshold)",
+			historyPurgeQuery,
 			orm.WithNamedArgs(map[string]any{
 				":profile":   row.Profile,
 				":threshold": threshold.Format(orm.SqliteTimeFormat),

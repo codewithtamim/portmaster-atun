@@ -14,3 +14,9 @@ func cappedRetentionDays(days int64) int64 {
 	}
 	return days
 }
+
+// historyPurgeQuery deletes an app's history rows that started before the
+// retention threshold. A row that was never marked ended is deleted too: a
+// connection older than the threshold cannot still be open, and keeping such
+// rows meant the history never shrank by them, out of the user's sight.
+const historyPurgeQuery = "DELETE FROM history.connections WHERE profile = :profile AND datetime(started) < datetime(:threshold)"
