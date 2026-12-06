@@ -116,7 +116,7 @@ func checkTunneling(ctx context.Context, conn *network.Connection) {
 		}
 		// Block connection as SPN is not ready yet.
 		log.Tracer(ctx).Trace("SPN not ready for tunneling")
-		conn.Failed("SPN not ready for tunneling", "")
+		spnNotReady(conn)
 		return
 	}
 

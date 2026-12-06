@@ -15,3 +15,8 @@ func awaitTunnelRequest(conn *network.Connection) error {
 
 // spnDownGoesDirect is false: desktop always blocks while the SPN is not ready.
 func spnDownGoesDirect() bool { return false }
+
+// spnNotReady keeps the upstream behavior: the connection fails.
+func spnNotReady(conn *network.Connection) {
+	conn.Failed("SPN not ready for tunneling", "")
+}

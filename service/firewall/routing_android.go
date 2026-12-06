@@ -31,6 +31,14 @@ func spnDownGoesDirect() bool {
 	return !routing.Lockdown()
 }
 
+// spnNotReady ends a connection meant for the SPN that cannot be tunneled
+// yet. A failed verdict is dropped silently, so the app waits out its own
+// timeout. A block is refused at once, as for a WireGuard tunnel that is down,
+// and the app can fail fast or try again.
+func spnNotReady(conn *network.Connection) {
+	conn.Block("SPN not ready for tunneling", routing.CfgOptionLockdownKey)
+}
+
 // bypassOwnConnection reports whether one of Portmaster's own connections must
 // skip tunneling.
 //
