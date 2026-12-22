@@ -59,11 +59,11 @@ func startServer() {
 	}
 
 	// Configure server.
-	server.Addr = listenAddressConfig()
-	server.Handler = &mainHandler{
+	server.Addr = platformListenAddress(listenAddressConfig())
+	server.Handler = platformHandler(&mainHandler{
 		// TODO: mainMux should not be modified anymore.
 		mux: mainMux,
-	}
+	}, server.Addr)
 
 	// Start server manager.
 	module.mgr.Go("http server manager", serverManager)

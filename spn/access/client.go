@@ -279,7 +279,7 @@ func Login(username, password string) (user *UserRecord, code int, err error) {
 		enableSPN()
 	}
 
-	log.Infof("spn/access: logged in as %q on device %q", user.Username, user.Device.Name)
+	log.Infof("spn/access: logged in as %q on device %q", redactLogin(user.Username), redactLogin(user.Device.Name))
 	return user, resp.StatusCode, nil
 }
 
@@ -315,7 +315,9 @@ func Logout(shallow, purge bool) error {
 		}
 
 		// Disable SPN when the user logs out directly.
-		disableSPN()
+		if logoutDisablesSPN() {
+			disableSPN()
+		}
 
 		log.Info("spn/access: logged out and purged data")
 		return nil
@@ -363,7 +365,9 @@ func Logout(shallow, purge bool) error {
 		log.Info("spn/access: logged out")
 
 		// Disable SPN when the user logs out directly.
-		disableSPN()
+		if logoutDisablesSPN() {
+			disableSPN()
+		}
 	}
 
 	return nil

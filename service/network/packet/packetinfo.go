@@ -18,6 +18,9 @@ type Info struct {
 
 	PID    int
 	SeenAt time.Time
+
+	// UID is the user ID of the owning Android app, or nil if unknown.
+	UID *int
 }
 
 // LocalIP returns the local IP of the packet.

@@ -27,6 +27,7 @@ type stickyHub struct {
 	Route    *navigator.Route
 	LastSeen time.Time
 	Avoid    bool
+	Profile  hopProfile
 }
 
 func (sh *stickyHub) isExpired() bool {
@@ -125,6 +126,7 @@ func (t *Tunnel) stickDestinationToHub() {
 		Pin:      t.dstPin,
 		Route:    t.route,
 		LastSeen: time.Now(),
+		Profile:  t.requestedProfile,
 	}
 	log.Infof("spn/crew: sticking %s to %s", ipKey, t.dstPin.Hub)
 
@@ -135,6 +137,7 @@ func (t *Tunnel) stickDestinationToHub() {
 			Pin:      t.dstPin,
 			Route:    t.route,
 			LastSeen: time.Now(),
+			Profile:  t.requestedProfile,
 		}
 		log.Infof("spn/crew: sticking %s to %s", domainKey, t.dstPin.Hub)
 	}

@@ -31,6 +31,9 @@ func getController(name string) (*Controller, error) {
 
 	controllersLock.Lock()
 	defer controllersLock.Unlock()
+	if controller, ok := startedWhileWaiting(name); ok {
+		return controller, nil
+	}
 
 	if shuttingDown.IsSet() {
 		return nil, ErrShuttingDown

@@ -190,6 +190,7 @@ func (op *GossipQueryOp) Deliver(msg *terminal.Msg) *terminal.Error {
 func (op *GossipQueryOp) HandleStop(err *terminal.Error) (errorToSend *terminal.Error) {
 	if op.client {
 		log.Infof("spn/captain: gossip query imported %d entries", op.importCnt)
+		noteGossipQueryEnd(op.t, err)
 	}
 	op.cancelCtx()
 	return err

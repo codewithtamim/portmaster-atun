@@ -48,6 +48,7 @@ var (
 	ErrAutoCheckDisabled = errors.New("automatic update checks are disabled")
 	ErrNoUpdateAvailable = errors.New("no update available")
 	ErrActionRequired    = errors.New("action required")
+	ErrUpdaterDisabled   = errors.New("updates are not available on this platform")
 )
 
 // UpdateCommandConfig defines the configuration for a shell command
@@ -103,6 +104,8 @@ type Config struct {
 	// Notify defines whether the user shall be informed about events via notifications.
 	// If enabled, disables automatic restart after upgrade.
 	Notify bool
+	// Disabled defines that the updater never checks for, downloads or applies updates.
+	Disabled bool
 
 	// list of shell commands needed to run after the upgrade (if any)
 	PostUpgradeCommands []UpdateCommandConfig
@@ -168,6 +171,8 @@ type Updater struct {
 	started         *abool.AtomicBool
 	configureLock   sync.Mutex
 
+	progressTracker
+
 	instance instance
 }
 
@@ -203,10 +208,10 @@ func New(instance instance, name string, cfg Config) (*Updater, error) {
 	module.upgradeWorkerMgr = m.NewWorkerMgr("upgrader", module.upgradeWorker, nil)
 
 	// Load index.
-	index, err := LoadIndex(filepath.Join(cfg.Directory, cfg.IndexFile), cfg.Platform, cfg.Verify)
+	index, err := module.loadInstalledIndex(filepath.Join(cfg.Directory, cfg.IndexFile))
 	if err == nil {
 		// Verify artifacts.
-		if err := index.VerifyArtifacts(cfg.Directory); err != nil {
+		if err := module.verifyInstalled(index); err != nil {
 			module.corruptedInstallation = fmt.Errorf("invalid artifact: %w", err)
 		}
 
@@ -239,6 +244,9 @@ func (u *Updater) updateAndUpgrade(w *mgr.WorkerCtx, indexURLs []string, ignoreV
 		return fmt.Errorf("an updater task is already running, please try again later")
 	}
 	defer u.isUpdateRunning.UnSet()
+	// Track progress. (Android only)
+	u.beginProgress()
+	defer func() { u.endProgress(err) }()
 
 	// Resource updates can repair themselves without a restart. Re-apply the
 	// signed current index when startup verification found local corruption.
@@ -458,6 +466,12 @@ func (u *Updater) getIndexURLsWithLock() []string {
 }
 
 func (u *Updater) updateCheckWorker(w *mgr.WorkerCtx) error {
+	if u.cfg.Disabled {
+		return nil
+	}
+	if u.holdsIntelForApproval() {
+		return u.stageIntelForApproval(w)
+	}
 	err := u.updateAndUpgrade(w, u.getIndexURLsWithLock(), false, false)
 	switch {
 	case err == nil:
@@ -474,6 +488,9 @@ func (u *Updater) updateCheckWorker(w *mgr.WorkerCtx) error {
 }
 
 func (u *Updater) upgradeWorker(w *mgr.WorkerCtx) error {
+	if u.cfg.Disabled {
+		return nil
+	}
 	err := u.updateAndUpgrade(w, u.getIndexURLsWithLock(), false, true)
 	switch {
 	case err == nil:
@@ -492,6 +509,9 @@ func (u *Updater) upgradeWorker(w *mgr.WorkerCtx) error {
 // ForceUpdate executes a forced update and upgrade directly and synchronously
 // and is intended to be used only within a tool, not a service.
 func (u *Updater) ForceUpdate() error {
+	if u.cfg.Disabled {
+		return ErrUpdaterDisabled
+	}
 	return u.m.Do("update and upgrade", func(w *mgr.WorkerCtx) error {
 		return u.updateAndUpgrade(w, u.getIndexURLsWithLock(), true, true)
 	})
@@ -500,6 +520,9 @@ func (u *Updater) ForceUpdate() error {
 // Configure makes slight configuration changes to the updater.
 // It locks the index, which can take a while an update is running.
 func (u *Updater) Configure(autoCheck bool, indexURLs []string) {
+	if u.cfg.Disabled {
+		return
+	}
 	u.configureLock.Lock()
 	defer u.configureLock.Unlock()
 
@@ -526,11 +549,17 @@ func (u *Updater) Configure(autoCheck bool, indexURLs []string) {
 
 // TriggerUpdateCheck triggers an update check.
 func (u *Updater) TriggerUpdateCheck() {
+	if u.cfg.Disabled {
+		return
+	}
 	u.updateCheckWorkerMgr.Go()
 }
 
 // TriggerApplyUpdates triggers upgrade.
 func (u *Updater) TriggerApplyUpdates() {
+	if u.cfg.Disabled {
+		return
+	}
 	u.upgradeWorkerMgr.Go()
 }
 
@@ -546,6 +575,11 @@ func (u *Updater) Manager() *mgr.Manager {
 
 // Start starts the module.
 func (u *Updater) Start() error {
+	if u.cfg.Disabled {
+		u.started.SetTo(true)
+		return nil
+	}
+
 	u.configureLock.Lock()
 	defer u.configureLock.Unlock()
 
@@ -567,7 +601,9 @@ func (u *Updater) Start() error {
 	}
 
 	u.started.SetTo(true)
-	return nil
+
+	// Register intel API. (Android only)
+	return u.registerIntelAPI()
 }
 
 func (u *Updater) GetMainDir() string {

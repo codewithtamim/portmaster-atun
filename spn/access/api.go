@@ -108,8 +108,11 @@ func registerAPIEndpoints() error {
 func handleLogin(w http.ResponseWriter, r *http.Request) {
 	// Get username and password.
 	username, password, ok := r.BasicAuth()
-	// Request, if omitted.
 	if !ok || username == "" || password == "" {
+		username, password = platformLoginCredentials(r)
+	}
+	// Request, if omitted.
+	if username == "" || password == "" {
 		w.Header().Set("WWW-Authenticate", "Basic realm=SPN Login")
 		http.Error(w, "Login with your SPN account.", http.StatusUnauthorized)
 		return
@@ -159,9 +162,10 @@ func handleGetUserProfile(ar *api.Request) (r record.Record, err error) {
 
 	// Should we refresh the user profile?
 	if ar.URL.Query().Get("refresh") != "" {
-		user, _, err = UpdateUser()
+		var code int
+		user, code, err = UpdateUser()
 		if err != nil {
-			return nil, err
+			return nil, profileRefreshError(err, code)
 		}
 	}
 

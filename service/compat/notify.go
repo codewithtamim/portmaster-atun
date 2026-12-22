@@ -162,6 +162,12 @@ func (issue *appIssue) notify(proc *process.Process) {
 		return
 	}
 
+	// Check if the platform already handled this issue.
+	eventID := fmt.Sprintf(issue.id, p.ID)
+	if shownByPlatform(issue, proc, eventID) {
+		return
+	}
+
 	// Log warning.
 	log.Warningf(
 		"compat: detected %s issue with %s",
@@ -176,7 +182,6 @@ func (issue *appIssue) notify(proc *process.Process) {
 	)
 
 	// Check if we already have this notification.
-	eventID := fmt.Sprintf(issue.id, p.ID)
 	n := notifications.Get(eventID)
 	if n != nil {
 		return
@@ -207,7 +212,7 @@ func (issue *appIssue) notify(proc *process.Process) {
 			},
 		}
 	}
-	notifications.Notify(n)
+	showNotification(n)
 
 	// Set warning on profile.
 	module.mgr.Go("set app compat warning", func(ctx *mgr.WorkerCtx) error {

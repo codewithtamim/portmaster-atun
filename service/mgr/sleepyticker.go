@@ -40,6 +40,9 @@ func (st *SleepyTicker) Stop() {
 
 // SetSleep sets the sleep mode of the ticker. If enabled is true, the ticker will tick with sleepDuration. If enabled is false, the ticker will tick with normalDuration.
 func (st *SleepyTicker) SetSleep(enabled bool) {
+	if setSleepPlatform(st, enabled) {
+		return
+	}
 	st.sleepMode = enabled
 	if enabled {
 		if st.sleepDuration > 0 {

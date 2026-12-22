@@ -302,7 +302,7 @@ When referring to the DNS server using a domain name, as with DoH, it is highly 
 	}
 	dontResolveSpecialDomains = config.Concurrent.GetAsBool(CfgOptionDontResolveSpecialDomainsKey, false)
 
-	return nil
+	return registerPlatformDNSConfig()
 }
 
 func validateNameservers(value interface{}) error {

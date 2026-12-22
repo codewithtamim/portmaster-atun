@@ -162,6 +162,7 @@ func startListener(ip net.IP, port uint16, first bool) {
 		started := false
 		dnsServer.NotifyStartedFunc = func() {
 			started = true
+			setBoundAddress(dnsServer)
 			deleteListenErrorNotification(first)
 		}
 

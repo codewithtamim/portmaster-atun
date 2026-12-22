@@ -25,6 +25,8 @@ type Downloader struct {
 	indexURLs []string
 
 	existingFiles map[string]string
+	// skipped holds the artifacts that were left out of the download.
+	skipped []*Artifact
 
 	httpClient http.Client
 }
@@ -144,14 +146,21 @@ artifacts:
 		if existingFile, ok := d.existingFiles[artifact.SHA256]; ok {
 			// Check if this is the same file.
 			if existingFile == dstFilePath {
+				d.countExistingFile(dstFilePath, artifact.SHA256)
 				continue artifacts
 			}
 			// Copy and check.
 			err = copyAndCheckSHA256Sum(existingFile, dstFilePath, artifact.SHA256, artifact.GetFileMode())
 			if err == nil {
+				d.countExistingFile(dstFilePath, artifact.SHA256)
 				continue artifacts
 			}
 			log.Debugf("updates/%s: failed to copy existing file %s: %s", d.u.cfg.Name, artifact.Filename, err)
+		}
+
+		if d.u.skipsArtifact(artifact) {
+			d.skipped = append(d.skipped, artifact)
+			continue artifacts
 		}
 
 		// Check if the artifact has download URLs.
@@ -229,21 +238,26 @@ func (d *Downloader) downloadData(ctx context.Context, url string) ([]byte, erro
 	if UserAgent != "" {
 		req.Header.Set("User-Agent", UserAgent)
 	}
+	offset := d.resumeRequest(req, url)
 
 	// Start request with shared http client.
-	resp, err := d.httpClient.Do(req)
+	resp, err := d.doRequest(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed a get file request to: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if d.resumeRefused(resp, url, offset) {
+		// Retry once without a range.
+		return d.downloadData(downloadFromStart(ctx), url)
+	}
 
 	// Check for HTTP status errors.
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusOK && (offset == 0 || resp.StatusCode != http.StatusPartialContent) {
 		return nil, fmt.Errorf("server returned non-OK status: %d %s", resp.StatusCode, resp.Status)
 	}
 
 	// Read the full body and return it.
-	content, err := io.ReadAll(resp.Body)
+	content, err := d.readBody(resp, url, offset)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read body of response: %w", err)
 	}

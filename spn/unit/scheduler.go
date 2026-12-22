@@ -48,6 +48,7 @@ type Scheduler struct { //nolint:maligned
 
 	stopping     abool.AtomicBool
 	unitDebugger *UnitDebugger
+	idle         slotWaitState
 
 	// Stats.
 	stats struct {
@@ -151,6 +152,7 @@ func NewScheduler(config *SchedulerConfig) *Scheduler {
 	}
 
 	// Initialize scheduler fields.
+	initSlotWait(s)
 	s.clearanceUpTo.Store(s.config.MinSlotPace)
 	s.slotPace.Store(s.config.MinSlotPace)
 
@@ -207,7 +209,7 @@ func (s *Scheduler) SlotScheduler(ctx *mgr.WorkerCtx) error {
 		cycleStatsAt = uint64(s.config.StatCycleDuration / (s.config.SlotDuration / 2))
 	)
 
-	for range ticker.C {
+	for waitSlot(s, ticker, ctx, &halfSlotStartedAt) {
 		halfSlotEndedAt = time.Now()
 
 		switch {
@@ -356,4 +358,5 @@ func (s *Scheduler) SlotScheduler(ctx *mgr.WorkerCtx) error {
 // Stop stops the scheduler and gives clearance to all units.
 func (s *Scheduler) Stop() {
 	s.stopping.Set()
+	wakeSlotWait(s)
 }

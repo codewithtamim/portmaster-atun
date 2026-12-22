@@ -99,6 +99,8 @@ func start() error {
 			return false, nil
 		})
 
+	reconnectOnRouteChange()
+
 	// reload after config change
 	prevNameservers := strings.Join(configuredNameServers(), " ")
 	module.instance.Config().EventConfigChange.AddCallback(
@@ -203,6 +205,7 @@ func notifyAboutFailingResolvers() {
 	failingResolverNotificationLock.Lock()
 	defer failingResolverNotificationLock.Unlock()
 	failingResolverNotificationSet.Set()
+	platformNotifyFailingResolvers()
 
 	// Check if already set.
 	if failingResolverNotification != nil {
@@ -246,6 +249,7 @@ func resetFailingResolversNotification() {
 
 	failingResolverNotificationLock.Lock()
 	defer failingResolverNotificationLock.Unlock()
+	platformResetFailingResolvers()
 
 	// Remove the notification.
 	if failingResolverNotification != nil {
@@ -326,5 +330,6 @@ type instance interface {
 	NetEnv() *netenv.NetEnv
 	Config() *config.Config
 	GetEventSPNConnected() *mgr.EventMgr[struct{}]
+	SPNReady() bool
 	ShuttingDown() <-chan struct{}
 }

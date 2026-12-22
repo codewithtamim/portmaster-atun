@@ -14,15 +14,13 @@ import (
 	"github.com/safing/portmaster/service/profile/endpoints"
 	"github.com/safing/portmaster/service/resolver"
 	"github.com/safing/portmaster/spn/captain"
-	"github.com/safing/portmaster/spn/crew"
 	"github.com/safing/portmaster/spn/navigator"
-	"github.com/safing/portmaster/spn/sluice"
 )
 
 func checkTunneling(ctx context.Context, conn *network.Connection) {
 	// Check if the connection should be tunneled at all.
 	switch {
-	case !tunnelEnabled():
+	case !routeActive():
 		// Tunneling is disabled.
 		return
 	case !conn.Entity.IPScope.IsGlobal():
@@ -39,12 +37,13 @@ func checkTunneling(ctx context.Context, conn *network.Connection) {
 		return
 	case conn.Process().Pid == ownPID:
 		// Bypass tunneling for certain own connections.
-		switch {
-		case !captain.ClientReady():
-			return
-		case captain.IsExcepted(conn.Entity.IP):
+		if bypassOwnConnection(conn.Entity.IP) {
 			return
 		}
+	}
+
+	if checkAlternateRouting(ctx, conn) {
+		return
 	}
 
 	// Check more extensively for Local/LAN connections.
@@ -109,9 +108,12 @@ func checkTunneling(ctx context.Context, conn *network.Connection) {
 
 	// Check if ready.
 	if !captain.ClientReady() {
+		if spnDownGoesDirect() {
+			return
+		}
 		// Block connection as SPN is not ready yet.
 		log.Tracer(ctx).Trace("SPN not ready for tunneling")
-		conn.Failed("SPN not ready for tunneling", "")
+		spnNotReady(conn)
 		return
 	}
 
@@ -130,7 +132,7 @@ func requestTunneling(ctx context.Context, conn *network.Connection) error {
 	conn.TunnelOpts = DeriveTunnelOptions(layeredProfile, conn.Process(), conn.Entity, conn.Encrypted)
 
 	// Queue request in sluice.
-	err := sluice.AwaitRequest(conn, crew.HandleSluiceRequest)
+	err := awaitTunnelRequest(conn)
 	if err != nil {
 		return err
 	}

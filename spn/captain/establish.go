@@ -44,10 +44,13 @@ func EstablishCrane(callerCtx context.Context, dst *hub.Hub) (*docks.Crane, erro
 	}
 
 	// Start gossip op for live map updates.
-	_, tErr := NewGossipOp(crane.Controller)
-	if tErr != nil {
-		crane.Stop(tErr)
-		return nil, fmt.Errorf("failed to start gossip op: %w", tErr)
+	if !deferLiveGossip() {
+		_, tErr := NewGossipOp(crane.Controller)
+		if tErr != nil {
+			crane.Stop(tErr)
+			return nil, fmt.Errorf("failed to start gossip op: %w", tErr)
+		}
+		noteLiveGossip(crane.ID)
 	}
 
 	return crane, nil

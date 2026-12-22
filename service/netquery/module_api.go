@@ -180,6 +180,9 @@ func (nq *NetQuery) Manager() *mgr.Manager {
 }
 
 func (nq *NetQuery) Start() error {
+	// End connections that an earlier run left active in the history database.
+	repairStaleHistory(context.Background(), nq.Store)
+
 	nq.mgr.Go("netquery connection feed listener", func(ctx *mgr.WorkerCtx) error {
 		sub, err := nq.db.Subscribe(query.New("network:"))
 		if err != nil {
@@ -221,13 +224,16 @@ func (nq *NetQuery) Start() error {
 			select {
 			case <-ctx.Done():
 				return nil
-			case <-time.After(10 * time.Second):
+			case <-time.After(liveCleanerInterval()):
 				threshold := time.Now().Add(-network.DeleteConnsAfterEndedThreshold)
 				count, err := nq.Store.Cleanup(ctx.Ctx(), threshold)
 				if err != nil {
 					log.Errorf("netquery: failed to removed old connections from live db: %s", err)
 				} else {
 					log.Tracef("netquery: successfully removed %d old connections from live db that ended before %s", count, threshold)
+					reconcileActive(ctx.Ctx(), nq.Store)
+					trimLiveDB(ctx.Ctx(), nq.Store)
+					compactLiveDB(ctx.Ctx(), nq.Store)
 				}
 			}
 		}

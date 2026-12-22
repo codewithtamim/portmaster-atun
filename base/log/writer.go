@@ -11,9 +11,17 @@ import (
 // GlobalWriter is the global log writer.
 var GlobalWriter *LogWriter = nil
 
+// androidLog writes a line to the Android logcat. It is only set in Android cgo builds.
+var androidLog func(level Severity, text string)
+
+// androidLogRaw is like androidLog, but for text that already includes the level.
+var androidLogRaw func(text string)
+
 type LogWriter struct {
 	writeLock sync.Mutex
 	isStdout  bool
+	// isAndroid defines that androidLog is used and file is nil.
+	isAndroid bool
 	file      *os.File
 }
 
@@ -22,6 +30,13 @@ func NewStdoutWriter() *LogWriter {
 	return &LogWriter{
 		file:     os.Stdout,
 		isStdout: true,
+	}
+}
+
+// NewAndroidWriter creates a new log writer that will write to the Android logcat.
+func NewAndroidWriter() *LogWriter {
+	return &LogWriter{
+		isAndroid: true,
 	}
 }
 
@@ -49,6 +64,14 @@ func (l *LogWriter) Write(buf []byte) (int, error) {
 		return 0, fmt.Errorf("log writer not initialized")
 	}
 
+	if l.isAndroid {
+		if androidLogRaw == nil {
+			return 0, fmt.Errorf("android log not initialized")
+		}
+		androidLogRaw(string(buf))
+		return len(buf), nil
+	}
+
 	// No need to lock in stdout context.
 	if !l.isStdout {
 		l.writeLock.Lock()
@@ -61,6 +84,15 @@ func (l *LogWriter) Write(buf []byte) (int, error) {
 // WriteMessage writes the message to the writer.
 func (l *LogWriter) WriteMessage(msg Message, duplicates uint64) {
 	if l == nil {
+		return
+	}
+
+	if l.isAndroid {
+		if androidLog == nil {
+			return
+		}
+		line := msg.(*logLine) //nolint:forcetypeassert // Can only be *logLine.
+		androidLog(line.level, formatLine(line, duplicates, false))
 		return
 	}
 
@@ -80,7 +112,7 @@ func (l *LogWriter) IsStdout() bool {
 
 // Close closes the writer.
 func (l *LogWriter) Close() {
-	if l != nil && !l.isStdout {
+	if l != nil && !l.isStdout && !l.isAndroid {
 		_ = l.file.Close()
 	}
 }

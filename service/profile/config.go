@@ -592,6 +592,11 @@ Pro Tip: You can use "#" to add a comment to a rule.
 	cfgOptionBlockInbound = config.Concurrent.GetAsBool(CfgOptionBlockInboundKey, false)
 	cfgBoolOptions[CfgOptionBlockInboundKey] = cfgOptionBlockInbound
 
+	err = registerPlatformPolicyOptions()
+	if err != nil {
+		return err
+	}
+
 	// Filter Out-of-Scope DNS Records
 	err = config.Register(&config.Option{
 		Name:           "Enforce Global/Private Split-View",
@@ -599,7 +604,7 @@ Pro Tip: You can use "#" to add a comment to a rule.
 		Description:    "Reject private IP addresses (RFC1918 et al.) from public DNS responses. If the system resolver is in use, the resulting connection will be blocked instead of the DNS request.",
 		OptType:        config.OptTypeBool,
 		ExpertiseLevel: config.ExpertiseLevelDeveloper,
-		DefaultValue:   true,
+		DefaultValue:   removeOutOfScopeDNSDefault(),
 		Annotations: config.Annotations{
 			config.SettablePerAppAnnotation: true,
 			config.DisplayHintAnnotation:    status.DisplayHintSecurityLevel,
@@ -611,7 +616,7 @@ Pro Tip: You can use "#" to add a comment to a rule.
 	if err != nil {
 		return err
 	}
-	cfgOptionRemoveOutOfScopeDNS = config.Concurrent.GetAsBool(CfgOptionRemoveOutOfScopeDNSKey, true)
+	cfgOptionRemoveOutOfScopeDNS = config.Concurrent.GetAsBool(CfgOptionRemoveOutOfScopeDNSKey, removeOutOfScopeDNSDefault())
 	cfgBoolOptions[CfgOptionRemoveOutOfScopeDNSKey] = cfgOptionRemoveOutOfScopeDNS
 
 	// Filter DNS Records that would be blocked
@@ -674,7 +679,7 @@ Please note that DNS bypass attempts might be additionally blocked in the System
 		OptType:        config.OptTypeBool,
 		ExpertiseLevel: config.ExpertiseLevelUser,
 		ReleaseLevel:   config.ReleaseLevelStable,
-		DefaultValue:   true,
+		DefaultValue:   preventBypassingDefault(),
 		Annotations: config.Annotations{
 			config.SettablePerAppAnnotation: true,
 			config.DisplayHintAnnotation:    status.DisplayHintSecurityLevel,
@@ -686,7 +691,7 @@ Please note that DNS bypass attempts might be additionally blocked in the System
 	if err != nil {
 		return err
 	}
-	cfgOptionPreventBypassing = config.Concurrent.GetAsBool(CfgOptionPreventBypassingKey, true)
+	cfgOptionPreventBypassing = config.Concurrent.GetAsBool(CfgOptionPreventBypassingKey, preventBypassingDefault())
 	cfgBoolOptions[CfgOptionPreventBypassingKey] = cfgOptionPreventBypassing
 
 	// Use SPN
@@ -928,5 +933,5 @@ Important: SPN takes precedence over Split Tunnel. To use Split Tunnel with SPN,
 	cfgOptionSplitTunUsagePolicy = config.Concurrent.GetAsStringArray(CfgOptionSplitTunUsagePolicyKey, []string{})
 	cfgStringArrayOptions[CfgOptionSplitTunUsagePolicyKey] = cfgOptionSplitTunUsagePolicy
 
-	return nil
+	return applyPlatformHistoryDefault()
 }

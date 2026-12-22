@@ -25,7 +25,7 @@ func registerAPIEndpoints() error {
 		return err
 	}
 
-	return nil
+	return registerRoutingAPIEndpoint()
 }
 
 func handleReInit(ar *api.Request) (msg string, err error) {
@@ -48,6 +48,8 @@ func handleReInit(ar *api.Request) (msg string, err error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to delete SPN cache: %w", err)
 	}
+
+	resetMapSync()
 
 	// Start SPN if it is enabled.
 	enabled := config.GetAsBool("spn/enable", false)
