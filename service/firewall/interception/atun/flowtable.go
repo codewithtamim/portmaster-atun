@@ -21,8 +21,8 @@ var flows = &flowTable{}
 type flowTable struct {
 	mu    sync.RWMutex
 	flows map[string]*flow
-	// retired holds closed flows until their final byte totals are reported.
-	retired []*flow
+	// retired holds closed flows by ID, oldest first, until their final byte totals are reported.
+	retired map[string][]*flow
 
 	total map[pmpacket.IPProtocol]int
 	byUID map[uidKey]int
@@ -48,7 +48,7 @@ var flowLimitLog = rate.Sometimes{Interval: 10 * time.Second}
 
 func (t *flowTable) resetLocked() {
 	t.flows = make(map[string]*flow)
-	t.retired = nil
+	t.retired = make(map[string][]*flow)
 	t.total = make(map[pmpacket.IPProtocol]int)
 	t.byUID = make(map[uidKey]int)
 }
@@ -123,31 +123,34 @@ func (t *flowTable) end(f *flow) {
 		t.byUID[uidKey{protocol: f.info.Protocol, uid: f.uid}]--
 	}
 	f.retiredAt = time.Now().Unix()
-	t.retired = append(t.retired, f)
+	t.retired[f.id] = append(t.retired[f.id], f)
 }
 
 // takeRetired returns the last retired flow with the ID, as it continued the totals of the others.
-func (t *flowTable) takeRetired(connID string) (last *flow) {
+func (t *flowTable) takeRetired(connID string) *flow {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	t.retired = slices.DeleteFunc(t.retired, func(f *flow) bool {
-		if f.id != connID {
-			return false
-		}
-		last = f
-		return true
-	})
-	return last
+	retired := t.retired[connID]
+	if len(retired) == 0 {
+		return nil
+	}
+	delete(t.retired, connID)
+	return retired[len(retired)-1]
 }
 
 func (t *flowTable) removeRetired(target *flow) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	t.retired = slices.DeleteFunc(t.retired, func(f *flow) bool {
+	retired := slices.DeleteFunc(t.retired[target.id], func(f *flow) bool {
 		return f == target
 	})
+	if len(retired) == 0 {
+		delete(t.retired, target.id)
+		return
+	}
+	t.retired[target.id] = retired
 }
 
 func (t *flowTable) get(connID string) (*flow, bool) {
@@ -163,7 +166,10 @@ func (t *flowTable) all() []*flow {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 
-	all := slices.Clone(t.retired)
+	all := make([]*flow, 0, len(t.retired)+len(t.flows))
+	for _, retired := range t.retired {
+		all = append(all, retired...)
+	}
 	for _, f := range t.flows {
 		all = append(all, f)
 	}
