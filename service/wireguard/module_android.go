@@ -33,6 +33,9 @@ type WireGuard struct {
 
 	profileLock sync.Mutex
 	wanted      *Profile
+	// rejected is whether the selected config was refused. It still counts as
+	// selected, as traffic would go out directly otherwise.
+	rejected bool
 
 	// liveStack is the stack to dial through. It is nil while no device is up.
 	liveStack atomic.Pointer[netStack]
@@ -124,6 +127,15 @@ func (w *WireGuard) setWanted(profile *Profile) {
 	w.profileLock.Lock()
 	defer w.profileLock.Unlock()
 	w.wanted = profile
+	w.rejected = false
+	w.updateSelectionLocked()
+}
+
+func (w *WireGuard) setRejected() {
+	w.profileLock.Lock()
+	defer w.profileLock.Unlock()
+	w.wanted = nil
+	w.rejected = true
 	w.updateSelectionLocked()
 }
 
@@ -137,7 +149,7 @@ func (w *WireGuard) updateSelection() {
 // routing target, so that traffic stays blocked.
 func (w *WireGuard) updateSelectionLocked() {
 	switch {
-	case w.wanted != nil:
+	case w.wanted != nil || w.rejected:
 		setConfigSelected(true)
 	case routing.Current() != routing.TargetWireGuard:
 		setConfigSelected(false)
@@ -153,6 +165,8 @@ func InstallProfile(doc string) error {
 
 	profile, err := ParseProfile(doc)
 	if err != nil {
+		module.setRejected()
+		module.nudge()
 		return err
 	}
 

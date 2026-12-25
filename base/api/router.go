@@ -89,7 +89,7 @@ func serverManager(ctx *mgr.WorkerCtx) error {
 	backoffDuration := 10 * time.Second
 	for {
 		err := module.mgr.Do("http server", func(ctx *mgr.WorkerCtx) error {
-			err := server.ListenAndServe()
+			err := platformListenAndServe(server)
 			// return on shutdown error
 			if errors.Is(err, http.ErrServerClosed) {
 				return nil

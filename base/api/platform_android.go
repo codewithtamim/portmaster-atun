@@ -18,29 +18,10 @@ func devModeGrantsAccess() bool {
 	return false
 }
 
-// platformListenAddress returns the address to listen on. Only loopback
-// addresses are used, as others would expose the API to the local network.
-func platformListenAddress(configured string) string {
-	if isLoopbackAddress(configured) {
-		return configured
-	}
-	fallback := defaultListenAddress
-	if !isLoopbackAddress(fallback) {
-		// An empty default would listen on every interface.
-		fallback = "127.0.0.1:3008"
-	}
-
-	log.Warningf("api: ignoring non-loopback listen address %q, using %s", configured, fallback)
-	return fallback
-}
-
-func isLoopbackAddress(address string) bool {
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return false
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+// platformListenAddress ignores the configured address and lets the system pick
+// a free loopback port, as another app could already hold a fixed one.
+func platformListenAddress(_ string) string {
+	return "127.0.0.1:0"
 }
 
 // processAPIKey is the API key of the app UI. It is only held in memory, so
@@ -75,13 +56,41 @@ func DebugReadPermission() Permission {
 	return PermitUser
 }
 
+// AppAuthPermission returns the permission needed to request an API key. On
+// Android nothing shows the user prompt, so apps cannot request keys.
+func AppAuthPermission() Permission {
+	return PermitUser
+}
+
+var listenAddress atomic.Pointer[string]
+
+// ListenAddress returns the address the API listens on, or an empty string while
+// it does not listen.
+func ListenAddress() string {
+	if address := listenAddress.Load(); address != nil {
+		return *address
+	}
+	return ""
+}
+
+func platformListenAndServe(server *http.Server) error {
+	ln, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return err
+	}
+	address := ln.Addr().String()
+	log.Infof("api: listening on %s", address)
+	listenAddress.Store(&address)
+	defer listenAddress.Store(nil)
+	return server.Serve(ln)
+}
+
 // platformHandler wraps the main handler and rejects requests with a foreign
 // Host header in order to prevent DNS rebinding attacks from the browser.
-func platformHandler(next http.Handler, listenAddress string) http.Handler {
-	allowed := allowedHosts(listenAddress)
+func platformHandler(next http.Handler, _ string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Bridged requests are created internally and have no real Host.
-		if r.RemoteAddr != endpointBridgeRemoteAddress && !hostAllowed(allowed, r.Host) {
+		if r.RemoteAddr != endpointBridgeRemoteAddress && !hostAllowed(allowedHosts(ListenAddress()), r.Host) {
 			log.Warningf("api: denied request from %s: invalid Host %q", r.RemoteAddr, r.Host)
 			http.Error(w, "Invalid Host.", http.StatusForbidden)
 			return

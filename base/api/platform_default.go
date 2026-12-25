@@ -23,8 +23,17 @@ func DebugReadPermission() Permission {
 	return PermitAnyone
 }
 
+// AppAuthPermission returns the permission needed to request an API key.
+func AppAuthPermission() Permission {
+	return PermitAnyone
+}
+
 func platformHandler(next http.Handler, _ string) http.Handler {
 	return next
+}
+
+func platformListenAndServe(server *http.Server) error {
+	return server.ListenAndServe()
 }
 
 // keyPrefix returns the first four bytes of the key for logging.
