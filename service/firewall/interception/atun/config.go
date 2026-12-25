@@ -25,6 +25,7 @@ type TunConfig struct {
 	MTU  uint32
 	Addr netip.Addr
 	// FakeDNS is announced to apps as DNS server and answered by atun.
+	// but we also intercept all the port 53 DNS traffic our TUN receives
 	FakeDNS netip.Addr
 	Addr6   netip.Addr
 }

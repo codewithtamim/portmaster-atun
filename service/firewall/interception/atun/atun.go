@@ -1,6 +1,6 @@
 //go:build android
 
-// Package atun intercepts connections from the Android VPN TUN.
+// Package atun is the interception backend for Android.
 package atun
 
 import (
@@ -36,6 +36,7 @@ var (
 	nextPacketID atomic.Uint32
 
 	// session is atomic, as the app polls Running from its main thread.
+	// TODO: find a better way to do it instead of polling ?
 	session atomic.Pointer[stackSession]
 )
 
