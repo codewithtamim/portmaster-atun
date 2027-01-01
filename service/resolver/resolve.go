@@ -445,7 +445,7 @@ func resolveAndCache(ctx context.Context, q *Query, oldCache *RRCache) (rrCache 
 
 		// resolve
 		log.Tracer(ctx).Tracef("resolver: sending query for %s to %s", q.ID(), resolver.Info.ID())
-		rrCache, err = resolver.Conn.Query(ctx, q)
+		rrCache, err = queryResolver(ctx, q, resolver)
 		if err != nil {
 			switch {
 			case errors.Is(err, ErrNotFound):

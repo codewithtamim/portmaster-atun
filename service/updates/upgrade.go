@@ -114,6 +114,10 @@ func (u *Updater) upgradeMoveFiles(downloader *Downloader) error {
 	for _, artifact := range downloader.index.Artifacts {
 		src = filepath.Join(u.cfg.DownloadDirectory, artifact.Filename)
 		dst = filepath.Join(u.cfg.Directory, artifact.Filename)
+		// Artifacts that were not downloaded are not installed.
+		if slices.Contains(downloader.skipped, artifact) {
+			continue
+		}
 		err = u.moveFile(src, dst, artifact.SHA256, artifact.GetFileMode())
 		if err != nil {
 			return fmt.Errorf("failed to move file %s: %w", artifact.Filename, err)

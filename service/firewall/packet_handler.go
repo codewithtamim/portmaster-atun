@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/miekg/dns"
 	"github.com/tevino/abool"
@@ -125,7 +126,7 @@ func resetConnectionVerdict(ctx context.Context, conn *network.Connection) (verd
 	defer conn.Unlock()
 
 	// Do not re-evaluate connection that have already ended.
-	if conn.Ended > 0 {
+	if conn.Ended > 0 && !reevaluateEnded(conn) {
 		return false
 	}
 
@@ -276,6 +277,10 @@ func fastTrackedPermit(conn *network.Connection, pkt packet.Packet) (verdict net
 			// connection and thus cannot continue to submit them.
 			log.Tracer(pkt.Ctx()).Debugf("filter: fast-track tracing ICMP/v6: %s", pkt)
 			return network.VerdictAccept, false
+		}
+
+		if !packetHasLayers(pkt) {
+			return network.VerdictUndecided, false
 		}
 
 		// Handle echo request and replies regularly.
@@ -485,7 +490,7 @@ func filterHandler(conn *network.Connection, pkt packet.Packet) {
 
 	// Check for special (internal) connection cases.
 	switch {
-	case !conn.Inbound && localPortIsPreAuthenticated(conn.Entity.Protocol, conn.LocalPort):
+	case !conn.Inbound && preAuthOwnerMatches(conn) && localPortIsPreAuthenticated(conn.Entity.Protocol, conn.LocalPort):
 		// Approve connection.
 		conn.Accept("connection by Portmaster", noReasonOptionKey)
 		conn.Internal = true
@@ -675,6 +680,11 @@ func inspectDNSPacket(conn *network.Connection, pkt packet.Packet) {
 		return
 	}
 
+	if skipDNSInspection(pkt) {
+		issueVerdict(conn, pkt, 0, true)
+		return
+	}
+
 	// Parse and block invalid packets.
 	err = dnsPacket.Unpack(pkt.Payload())
 	if err != nil {
@@ -771,7 +781,10 @@ func icmpFilterHandler(conn *network.Connection, pkt packet.Packet) {
 
 	// Handle echo request and replies regularly.
 	// Other ICMP packets are considered system business.
-	icmpLayers := pkt.Layers().LayerClass(layers.LayerClassIPControl)
+	var icmpLayers gopacket.Layer
+	if packetHasLayers(pkt) {
+		icmpLayers = pkt.Layers().LayerClass(layers.LayerClassIPControl)
+	}
 	switch icmpLayer := icmpLayers.(type) {
 	case *layers.ICMPv4:
 		switch icmpLayer.TypeCode.Type() {
@@ -878,6 +891,8 @@ func issueVerdict(conn *network.Connection, pkt packet.Packet, verdict network.V
 		err = pkt.RerouteToNameserver()
 	case network.VerdictRerouteToTunnel:
 		err = pkt.RerouteToTunnel()
+	case network.VerdictRerouteToWireGuard:
+		err = rerouteToWireGuard(pkt)
 	case network.VerdictRerouteToSplitTun:
 		err = pkt.RerouteToSplitTun()
 	case network.VerdictFailed:

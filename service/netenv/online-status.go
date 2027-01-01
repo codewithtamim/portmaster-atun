@@ -151,6 +151,7 @@ var (
 	onlineStatusInvestigationInProgress = abool.NewBool(false)
 	onlineStatusInvestigationWg         sync.WaitGroup
 	onlineStatusNotification            *notifications.Notification
+	onlineStatusNotificationLock        notificationLock
 
 	captivePortal             = &CaptivePortal{}
 	captivePortalLock         sync.Mutex
@@ -189,7 +190,11 @@ func CheckAndGetOnlineStatus() OnlineStatus {
 	return GetOnlineStatus()
 }
 
+// dnsCheckFailedComment identifies an offline status that is only caused by the failed dns check.
+const dnsCheckFailedComment = "dns query check failed"
+
 func updateOnlineStatus(status OnlineStatus, portalURL *url.URL, comment string) {
+	platformOnlineStatusUpdated(status, comment == dnsCheckFailedComment)
 	changed := false
 
 	// Update online status.
@@ -226,6 +231,9 @@ func updateOnlineStatus(status OnlineStatus, portalURL *url.URL, comment string)
 }
 
 func notifyOnlineStatus(status OnlineStatus) {
+	onlineStatusNotificationLock.Lock()
+	defer onlineStatusNotificationLock.Unlock()
+
 	var eventID, title, message string
 
 	// Check if status is worth notifying.
@@ -377,27 +385,6 @@ func monitorOnlineStatus(ctx *mgr.WorkerCtx) error {
 		// finished!
 		onlineStatusInvestigationWg.Done()
 		onlineStatusInvestigationInProgress.UnSet()
-	}
-}
-
-func getDynamicStatusTrigger() <-chan time.Time {
-	switch GetOnlineStatus() {
-	case StatusOffline:
-		// Will also be triggered by network change.
-		return time.After(10 * time.Second)
-	case StatusLimited, StatusPortal:
-		// Change will not be detected otherwise, but impact is minor.
-		return time.After(5 * time.Second)
-	case StatusSemiOnline:
-		// Very small impact.
-		return time.After(60 * time.Second)
-	case StatusOnline:
-		// Don't check until resolver reports problems.
-		return nil
-	case StatusUnknown:
-		fallthrough
-	default:
-		return time.After(5 * time.Minute)
 	}
 }
 
@@ -564,6 +551,6 @@ func checkOnlineStatus(ctx context.Context) {
 		updateOnlineStatus(StatusOnline, nil, "all checks passed, dns query check response was empty")
 	default:
 		log.Warningf("netenv: dns query check failed: %s", err)
-		updateOnlineStatus(StatusOffline, nil, "dns query check failed")
+		updateOnlineStatus(StatusOffline, nil, dnsCheckFailedComment)
 	}
 }

@@ -35,6 +35,8 @@ func registerGlobalConfigProfileUpdater() error {
 const globalConfigProfileErrorID = "profile:global-profile-error"
 
 func updateGlobalConfigProfile(_ context.Context) error {
+	refreshLayeredProfilesForRoutingAlgorithm()
+
 	cfgLock.Lock()
 	defer cfgLock.Unlock()
 

@@ -32,6 +32,7 @@ var defaultDeciders = []deciderFn{
 	checkIfBroadcastReply,
 	checkConnectionType,
 	checkConnectionScope,
+	checkDevicePolicy,
 	checkEndpointLists,
 	checkInvalidIP,
 	checkResolverScope,
@@ -224,9 +225,11 @@ func checkEndpointLists(ctx context.Context, conn *network.Connection, p *profil
 	switch result {
 	case endpoints.Denied, endpoints.MatchError:
 		conn.DenyWithContext(reason.String(), optionKey, reason.Context())
+		noteRuleSource(ctx, conn, p)
 		return true
 	case endpoints.Permitted:
 		conn.AcceptWithContext(reason.String(), optionKey, reason.Context())
+		noteRuleSource(ctx, conn, p)
 		return true
 	case endpoints.NoMatch:
 		return false
@@ -346,6 +349,9 @@ func checkConnectionScope(_ context.Context, conn *network.Connection, p *profil
 	if conn.Type == network.DNSRequest {
 		// DNS is expected to resolve to LAN or Internet addresses.
 		// Localhost queries are immediately responded to by the nameserver.
+		if denyDNSForBlockedInternet(conn, p) {
+			return true
+		}
 		if p.BlockScopeInternet() && p.BlockScopeLAN() {
 			conn.Block("Internet and LAN access blocked", profile.CfgOptionBlockScopeInternetKey)
 			return true
@@ -358,6 +364,9 @@ func checkConnectionScope(_ context.Context, conn *network.Connection, p *profil
 	switch conn.Entity.IPScope {
 	case netutils.Global, netutils.GlobalMulticast:
 		if p.BlockScopeInternet() {
+			if skipUnattributedICMPScope(conn) {
+				return false
+			}
 			conn.Deny("Internet access blocked", profile.CfgOptionBlockScopeInternetKey) // Block Outbound / Drop Inbound
 			return true
 		}
@@ -416,6 +425,7 @@ func checkBypassPrevention(ctx context.Context, conn *network.Connection, p *pro
 		}
 	}
 
+	reportUnblockedSecureDNS(conn)
 	return false
 }
 
@@ -426,6 +436,9 @@ func checkFilterLists(ctx context.Context, conn *network.Connection, p *profile.
 	case endpoints.Denied:
 		// If the connection matches a filter list, check if the "unbreak" list matches too and abort blocking.
 		resolvedUnbreakFilterListIDs := filterlists.GetUnbreakFilterListIDs()
+		if !unbreakMayLift(conn) {
+			resolvedUnbreakFilterListIDs = nil
+		}
 		for _, blockedListID := range conn.Entity.BlockedByLists {
 			for _, unbreakListID := range resolvedUnbreakFilterListIDs {
 				if blockedListID == unbreakListID {
@@ -623,7 +636,7 @@ func checkCustomFilterList(_ context.Context, conn *network.Connection, p *profi
 
 	// block if ip addresses appears in the custom filter list
 	if conn.Entity.IP != nil {
-		if customlists.LookupIP(conn.Entity.IP) {
+		if customlists.LookupIP(conn.Entity.MatchIP()) {
 			conn.Deny("IP address is in the custom filter list", customlists.CfgOptionCustomListFileKey)
 			return true
 		}

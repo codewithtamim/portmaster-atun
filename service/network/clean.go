@@ -32,7 +32,7 @@ const (
 )
 
 func connectionCleaner(ctx *mgr.WorkerCtx) error {
-	module.connectionCleanerTicker = mgr.NewSleepyTicker(cleanerTickDuration, 0)
+	module.connectionCleanerTicker = mgr.NewSleepyTicker(cleanerTickDuration, cleanerSleepTickDuration)
 	defer module.connectionCleanerTicker.Stop()
 
 	for {
@@ -66,6 +66,8 @@ func cleanConnections() (activePIDs map[int]struct{}) {
 		for _, conn := range conns.clone() {
 			conn.Lock()
 
+			reopenReused(conn)
+
 			// delete inactive connections
 			switch {
 			case conn.Started >= ignoreNewer:
@@ -84,17 +86,7 @@ func cleanConnections() (activePIDs map[int]struct{}) {
 				var connActive bool
 				switch conn.IPProtocol { //nolint:exhaustive
 				case packet.TCP, packet.UDP:
-					connActive = state.Exists(&packet.Info{
-						Inbound:  false, // src == local
-						Version:  conn.IPVersion,
-						Protocol: conn.IPProtocol,
-						Src:      conn.LocalIP,
-						SrcPort:  conn.LocalPort,
-						Dst:      conn.Entity.IP,
-						DstPort:  conn.Entity.Port,
-						PID:      process.UndefinedProcessID,
-						SeenAt:   time.Unix(conn.Started, 0), // State tables will be updated if older than this.
-					}, now)
+					connActive = connectionStillActive(conn, now)
 					// Update last seen value for permanent verdict connections.
 					if connActive && conn.VerdictPermanent {
 						conn.lastSeen.Store(nowUnix)
@@ -150,6 +142,8 @@ func cleanConnections() (activePIDs map[int]struct{}) {
 
 		// rerouted dns requests
 		cleanDNSRequestConnections()
+
+		trimEndedConnections(now)
 
 		return nil
 	})

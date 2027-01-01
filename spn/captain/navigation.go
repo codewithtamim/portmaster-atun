@@ -170,15 +170,16 @@ func connectToHomeHub(wCtx *mgr.WorkerCtx, dst *hub.Hub) error {
 	}()
 
 	// Query all gossip msgs on first connection.
-	gossipQuery, tErr := NewGossipQueryOp(crane.Controller)
-	if tErr != nil {
-		log.Warningf("spn/captain: failed to start initial gossip query: %s", tErr)
-	}
-	// Wait for gossip query to complete.
-	select {
-	case <-gossipQuery.ctx.Done():
-	case <-ctx.Done():
-		return context.Canceled
+	gossipPlan := planHomeGossip()
+	if gossipPlan == gossipWait {
+		gossipQuery, tErr := NewGossipQueryOp(crane.Controller)
+		if tErr != nil {
+			log.Warningf("spn/captain: failed to start initial gossip query: %s", tErr)
+		}
+		// Wait for gossip query to complete.
+		if err := waitForGossipQuery(ctx, gossipQuery); err != nil {
+			return err
+		}
 	}
 
 	// Create communication terminal.
@@ -207,6 +208,11 @@ func connectToHomeHub(wCtx *mgr.WorkerCtx, dst *hub.Hub) error {
 		case <-ctx.Done():
 			return terminal.ErrStopping
 		}
+	}
+
+	// Query after authenticating, as the query would delay the auth messages.
+	if gossipPlan == gossipLater {
+		startBackgroundGossipQuery(crane)
 	}
 
 	// Set new home on map.

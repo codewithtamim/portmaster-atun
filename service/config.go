@@ -201,6 +201,9 @@ func MakeUpdateConfigs(svcCfg *ServiceConfig) (binaryUpdateConfig, intelUpdateCo
 			NeedsRestart:      false,
 			Notify:            false,
 		}
+
+	default:
+		return makePlatformUpdateConfigs(svcCfg)
 	}
 
 	return

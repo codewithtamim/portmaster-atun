@@ -103,6 +103,9 @@ func clientManager(ctx *mgr.WorkerCtx) error {
 
 	module.healthCheckTicker = mgr.NewSleepyTicker(clientHealthCheckTickDuration, clientHealthCheckTickDurationSleepMode)
 	defer module.healthCheckTicker.Stop()
+	registerHealthTicker(module.healthCheckTicker)
+	defer registerHealthTicker(nil)
+	clientRetryReset()
 
 reconnect:
 	for {
@@ -117,6 +120,9 @@ reconnect:
 			log.Info("spn/captain: client not ready")
 		}
 		resetSPNStatus(StatusConnecting, true)
+		// Ignore earlier network changes, as we are connecting anew.
+		ackUplinkChanged()
+		ackNetworkReturned()
 
 		// Check everything and connect to the SPN.
 		for _, clientFunc := range []clientComponentFunc{
@@ -131,8 +137,12 @@ reconnect:
 				// Continue
 			case clientResultRetry, clientResultReconnect:
 				// Wait for a short time to not loop too quickly.
+				retryDelay, retryNow := clientRetryWait()
 				select {
-				case <-time.After(clientRetryConnectBackoffDuration):
+				case <-time.After(retryDelay):
+					continue reconnect
+				case <-retryNow:
+					clientRetryReset()
 					continue reconnect
 				case <-ctx.Done():
 					return nil
@@ -143,6 +153,7 @@ reconnect:
 		}
 
 		log.Info("spn/captain: client is ready")
+		clientRetryReset()
 		ready.Set()
 		netenv.ConnectedToSPN.Set()
 
@@ -157,6 +168,10 @@ reconnect:
 		// Back off before starting initial health checks.
 		select {
 		case <-time.After(clientInitialHealthCheckDelay):
+		case <-uplinkChanged():
+			ackUplinkChanged()
+			log.Info("spn/captain: uplink network changed, reconnecting to the home hub")
+			continue reconnect
 		case <-ctx.Done():
 			return nil
 		}
@@ -183,14 +198,25 @@ reconnect:
 			}
 
 			// Wait for signal to run maintenance again.
-			select {
-			case <-module.healthCheckTicker.Wait():
-			case <-clientHealthCheckTrigger:
-			case <-crew.ConnectErrors():
-			case <-clientNetworkChangedFlag.Signal():
-				clientNetworkChangedFlag.Refresh()
-			case <-ctx.Done():
-				return nil
+		waiting:
+			for {
+				select {
+				case <-module.healthCheckTicker.Wait():
+				case <-clientHealthCheckTrigger:
+				case <-crew.ConnectErrors():
+					if connectErrorCanWait(lastHealthCheck) {
+						continue waiting
+					}
+				case <-clientNetworkChangedFlag.Signal():
+					clientNetworkChangedFlag.Refresh()
+				case <-uplinkChanged():
+					ackUplinkChanged()
+					log.Info("spn/captain: uplink network changed, reconnecting to the home hub")
+					continue reconnect
+				case <-ctx.Done():
+					return nil
+				}
+				break
 			}
 		}
 	}
@@ -468,7 +494,13 @@ func clientCheckHomeHubConnection(ctx *mgr.WorkerCtx) clientComponentResult {
 	}
 
 	// Ping home hub.
+	bytesBefore := homeLinkBytesIn(crane)
 	latency, tErr := pingHome(ctx, crane.Controller, clientHealthCheckTimeout)
+	if tErr != nil && tErr.Is(terminal.ErrTimeout) && homeLinkBusy(crane, bytesBefore) {
+		log.Infof("spn/captain: home hub ping timed out on a busy link, keeping it")
+		lastHealthCheck = time.Now()
+		return clientResultOk
+	}
 	if tErr != nil {
 		log.Warningf("spn/captain: failed to ping home hub: %s", tErr)
 
@@ -492,6 +524,7 @@ func clientCheckHomeHubConnection(ctx *mgr.WorkerCtx) clientComponentResult {
 	lastHealthCheck = time.Now()
 
 	log.Debugf("spn/captain: pinged home hub in %s", latency)
+	maintainGossip(crane)
 	return clientResultOk
 }
 

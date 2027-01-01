@@ -59,11 +59,11 @@ func startServer() {
 	}
 
 	// Configure server.
-	server.Addr = listenAddressConfig()
-	server.Handler = &mainHandler{
+	server.Addr = platformListenAddress(listenAddressConfig())
+	server.Handler = platformHandler(&mainHandler{
 		// TODO: mainMux should not be modified anymore.
 		mux: mainMux,
-	}
+	}, server.Addr)
 
 	// Start server manager.
 	module.mgr.Go("http server manager", serverManager)
@@ -89,7 +89,7 @@ func serverManager(ctx *mgr.WorkerCtx) error {
 	backoffDuration := 10 * time.Second
 	for {
 		err := module.mgr.Do("http server", func(ctx *mgr.WorkerCtx) error {
-			err := server.ListenAndServe()
+			err := platformListenAndServe(server)
 			// return on shutdown error
 			if errors.Is(err, http.ErrServerClosed) {
 				return nil

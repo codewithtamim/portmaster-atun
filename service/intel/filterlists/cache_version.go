@@ -3,6 +3,7 @@ package filterlists
 import (
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/hashicorp/go-version"
 
@@ -18,11 +19,27 @@ type cacheVersionRecord struct {
 
 	Version string
 	Reset   string
+	// LastUpdatedUnix is when the lists were applied. Only set on Android.
+	LastUpdatedUnix int64 `json:",omitempty"`
 }
 
 // getCacheDatabaseVersion reads and returns the cache
 // database version record.
 func getCacheDatabaseVersion() (*version.Version, error) {
+	verRecord, err := loadCacheVersionRecord()
+	if err != nil {
+		return nil, err
+	}
+
+	ver, err := version.NewSemver(verRecord.Version)
+	if err != nil {
+		return nil, err
+	}
+
+	return ver, nil
+}
+
+func loadCacheVersionRecord() (*cacheVersionRecord, error) {
 	r, err := cache.Get(filterListCacheVersionKey)
 	if err != nil {
 		return nil, err
@@ -46,22 +63,21 @@ func getCacheDatabaseVersion() (*version.Version, error) {
 		return nil, database.ErrNotFound
 	}
 
-	ver, err := version.NewSemver(verRecord.Version)
-	if err != nil {
-		return nil, err
-	}
-
-	return ver, nil
+	return verRecord, nil
 }
 
 // setCacheDatabaseVersion updates the cache database
 // version record to ver.
 func setCacheDatabaseVersion(ver string) error {
 	verRecord := &cacheVersionRecord{
-		Version: ver,
-		Reset:   resetVersion,
+		Version:         ver,
+		Reset:           resetVersion,
+		LastUpdatedUnix: cacheUpdatedAt(ver, time.Now()),
 	}
 
 	verRecord.SetKey(filterListCacheVersionKey)
-	return cache.Put(verRecord)
+	if err := cache.Put(verRecord); err != nil {
+		return err
+	}
+	return persistCache()
 }

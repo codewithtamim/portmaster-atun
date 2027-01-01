@@ -68,7 +68,7 @@ func (s *Status) prep() error {
 	if err := s.setupRuntimeProvider(); err != nil {
 		return err
 	}
-	return nil
+	return s.registerPlatformAPI()
 }
 
 // AddToDebugInfo adds the system status to the given debug.Info.

@@ -84,6 +84,10 @@ func processListFile(ctx context.Context, filter *scopedBloom, file *updates.Art
 		_ = f.Close()
 	}()
 
+	// Skip writing records that an interrupted import already wrote. They still
+	// need to be added to the bloom filter.
+	skip := importResumePoint(file)
+
 	values := make(chan *listEntry, 100)
 	records := make(chan record.Record, 100)
 
@@ -112,14 +116,31 @@ func processListFile(ctx context.Context, filter *scopedBloom, file *updates.Art
 	startSafe(func() (err error) {
 		defer close(values)
 
-		err = decodeFile(ctx, f, values)
+		err = decodeFile(ctx, countCacheBytes(f), values)
 		return
 	})
+
+	// An open batch times out if it does not receive any records. Because of
+	// this, only start writing after all records to skip were processed.
+	startPersist := func() {
+		persistRecords(startSafe, records, func(written int, final bool) {
+			noteImported(file, skip+written, final)
+		})
+	}
 
 	// Process each entry and send records to records channel.
 	startSafe(func() error {
 		defer close(records)
+		var decoded int
 		for entry := range values {
+			decoded++
+			if decoded <= skip {
+				addToBloom(filter, entry)
+				continue
+			}
+			if skip > 0 && decoded == skip+1 {
+				startPersist()
+			}
 			if err := processEntry(ctx, filter, entry, records); err != nil {
 				return err
 			}
@@ -129,12 +150,15 @@ func processListFile(ctx context.Context, filter *scopedBloom, file *updates.Art
 	})
 
 	// Persist records to the database.
-	persistRecords(startSafe, records)
+	if skip == 0 {
+		startPersist()
+	}
 
 	return g.Wait()
 }
 
-func persistRecords(startJob func(func() error), records <-chan record.Record) {
+// persistRecords writes records in batches and calls flushed after each of them.
+func persistRecords(startJob func(func() error), records <-chan record.Record, flushed func(written int, final bool)) {
 	var cnt int
 	start := time.Now()
 	logProgress := func() {
@@ -167,6 +191,7 @@ func persistRecords(startJob func(func() error), records <-chan record.Record) {
 				if err := batchPut(nil); err != nil {
 					return err
 				}
+				flushed(cnt, false)
 
 				startJob(processBatch)
 
@@ -178,7 +203,11 @@ func persistRecords(startJob func(func() error), records <-chan record.Record) {
 		if cnt%10000 != 0 { // avoid duplicate logging
 			logProgress()
 		}
-		return batchPut(nil)
+		if err := batchPut(nil); err != nil {
+			return err
+		}
+		flushed(cnt, true)
+		return nil
 	}
 
 	startJob(processBatch)
@@ -196,13 +225,17 @@ func normalizeEntry(entry *listEntry) {
 	}
 }
 
-func processEntry(ctx context.Context, filter *scopedBloom, entry *listEntry, records chan<- record.Record) error {
+func addToBloom(filter *scopedBloom, entry *listEntry) {
 	normalizeEntry(entry)
 
 	// Only add the entry to the bloom filter if it has any sources.
 	if len(entry.Resources) > 0 {
 		filter.add(entry.Type, entry.Entity)
 	}
+}
+
+func processEntry(ctx context.Context, filter *scopedBloom, entry *listEntry, records chan<- record.Record) error {
+	addToBloom(filter, entry)
 
 	r := &entityRecord{
 		Value:     entry.Entity,

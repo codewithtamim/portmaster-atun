@@ -67,9 +67,7 @@ func (c *Captain) Stop() error {
 
 // SetSleep sets the sleep mode of the module.
 func (c *Captain) SetSleep(enabled bool) {
-	if c.healthCheckTicker != nil {
-		c.healthCheckTicker.SetSleep(enabled)
-	}
+	c.applySleep(enabled)
 }
 
 func (c *Captain) prep() error {
@@ -174,6 +172,7 @@ func start() error {
 	// client + home hub manager
 	if conf.Client() {
 		module.mgr.Go("client manager", clientManager)
+		watchAccountChanges()
 
 		// Reset failing hubs when the network changes while not connected.
 		module.instance.NetEnv().EventNetworkChange.AddCallback("reset failing hubs", func(_ *mgr.WorkerCtx, _ struct{}) (bool, error) {

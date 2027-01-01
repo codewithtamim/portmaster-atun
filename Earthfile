@@ -84,6 +84,9 @@ go-ci:
     BUILD +go-build --GOOS="linux"   --GOARCH="arm64"
     BUILD +go-build --GOOS="windows" --GOARCH="amd64"
     BUILD +go-build --GOOS="windows" --GOARCH="arm64"
+    # Android ships as a library and is only compile-checked.
+    # GOOS=android also matches linux build constraints, so this catches linux files that lack !android.
+    BUILD +go-compile-check --GOOS="android" --GOARCH="arm64"
     BUILD +go-test
 
 angular-ci:
@@ -202,6 +205,24 @@ go-build:
     END
 
     SAVE ARTIFACT --keep-ts "/tmp/build/" ./output
+
+# go-compile-check builds and vets all packages and tests for a platform, without saving artifacts.
+# With CGO_ENABLED=0, files that need cgo are not checked.
+go-compile-check:
+    FROM +go-base
+
+    ARG GOOS=linux
+    ARG GOARCH=amd64
+    ARG GOARM
+
+    CACHE --sharing shared "$GOCACHE"
+    CACHE --sharing shared "$GOMODCACHE"
+
+    ENV CGO_ENABLED = "0"
+    RUN --no-cache go build ./...
+    RUN --no-cache go vet ./service/... ./spn/... ./base/... ./cmds/...
+    # Tests need a device to run, -exec=true only builds them.
+    RUN --no-cache go test -run "^\$" -count=1 -exec=true ./...
 
 spn-image:
     # Use minimal image as base.

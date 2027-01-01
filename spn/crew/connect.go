@@ -46,11 +46,12 @@ type Tunnel struct {
 	connInfo *network.Connection
 	conn     net.Conn
 
-	dstPin      *navigator.Pin
-	dstTerminal terminal.Terminal
-	route       *navigator.Route
-	failedTries int
-	stickied    bool
+	dstPin           *navigator.Pin
+	dstTerminal      terminal.Terminal
+	route            *navigator.Route
+	failedTries      int
+	stickied         bool
+	requestedProfile hopProfile
 }
 
 // connectWorker handles one tunneled connection on the client: it builds a
@@ -68,6 +69,7 @@ func (t *Tunnel) connectWorker(wc *mgr.WorkerCtx) (err error) {
 	if home == nil || homeTerminal == nil || homeTerminal.IsBeingAbandoned() {
 		reportConnectError(terminal.ErrUnknownError.With("home terminal is abandoned"))
 
+		releaseAbandonedTunnel(t)
 		t.connInfo.Lock()
 		defer t.connInfo.Unlock()
 		t.connInfo.Failed("SPN not ready for tunneling", "")
@@ -83,6 +85,7 @@ func (t *Tunnel) connectWorker(wc *mgr.WorkerCtx) (err error) {
 		log.Warningf("spn/crew: failed to establish route for %s: %s", t.connInfo, err)
 
 		// TODO: Clean this up.
+		releaseAbandonedTunnel(t)
 		t.connInfo.Lock()
 		defer t.connInfo.Unlock()
 		t.connInfo.Failed("SPN failed to establish route: "+err.Error(), "")
@@ -98,6 +101,7 @@ func (t *Tunnel) connectWorker(wc *mgr.WorkerCtx) (err error) {
 		tErr = tErr.Wrap("failed to initialize tunnel")
 		reportConnectError(tErr)
 
+		releaseAbandonedTunnel(t)
 		t.connInfo.Lock()
 		defer t.connInfo.Unlock()
 		t.connInfo.Failed("SPN failed to initialize data tunnel (connect op): "+tErr.Error(), "")
@@ -126,7 +130,7 @@ func (t *Tunnel) establish(ctx context.Context) (err error) {
 	var routes *navigator.Routes
 
 	// Check if the destination sticks to a Hub.
-	sticksTo := getStickiedHub(t.connInfo)
+	sticksTo := fitStickiedHub(ctx, t, getStickiedHub(t.connInfo))
 	switch {
 	case sticksTo == nil:
 		// Continue.
@@ -156,6 +160,7 @@ func (t *Tunnel) establish(ctx context.Context) (err error) {
 			t.dstTerminal = dstTerminal
 			t.route = sticksTo.Route
 			t.stickied = true
+			publishEstablishedRoute(t.route, t.dstPin)
 			return nil
 		}
 
@@ -204,6 +209,7 @@ func (t *Tunnel) establish(ctx context.Context) (err error) {
 		t.dstTerminal = dstTerminal
 		t.route = route
 		t.failedTries = tries
+		publishEstablishedRoute(t.route, t.dstPin)
 
 		// Push changes to Pins and return.
 		navigator.Main.PushPinChanges()

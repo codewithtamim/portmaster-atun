@@ -124,6 +124,8 @@ func start() error {
 		log.Warningf("profile: error during loading global profile from configuration: %s", err)
 	}
 
+	ensurePlatformProfiles()
+
 	return nil
 }
 

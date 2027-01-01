@@ -135,6 +135,7 @@ func New(dbPath string) (*Database, error) {
 
 	// Get file location of history database.
 	historyFile := filepath.Join(historyParentDir, "history.db")
+	repairHistoryFile(historyFile)
 	// Convert to SQLite URI path.
 	historyURI := "file:///" + strings.TrimPrefix(filepath.ToSlash(historyFile), "/")
 
@@ -311,6 +312,7 @@ func (db *Database) ApplyMigrations() error {
 			`CREATE INDEX IF NOT EXISTS %sstarted_time_index ON %s (strftime('%%s', started)+0)`,
 			`CREATE INDEX IF NOT EXISTS %sstarted_ended_time_index ON %s (strftime('%%s', started)+0, strftime('%%s', ended)+0) WHERE ended IS NOT NULL`,
 		}
+		indexes = append(indexes, platformIndexes()...)
 		for _, idx := range indexes {
 			name := ""
 			if dbName != "" {
@@ -323,6 +325,10 @@ func (db *Database) ApplyMigrations() error {
 				return fmt.Errorf("failed to create index on database %q: %q: %w", dbName, idx, err)
 			}
 		}
+	}
+
+	if err := db.installHistoryCutoff(); err != nil {
+		return err
 	}
 
 	bwSchema := `CREATE TABLE IF NOT EXISTS main.bandwidth (
@@ -459,6 +465,10 @@ func (db *Database) Cleanup(ctx context.Context, threshold time.Time) (int, erro
 
 // RemoveAllHistoryData removes all connections from the history database.
 func (db *Database) RemoveAllHistoryData(ctx context.Context) error {
+	// Set the cutoff first, so that no old connection is saved after the delete.
+	if err := db.recordHistoryCutoff(ctx, ""); err != nil {
+		return err
+	}
 	query := fmt.Sprintf("DELETE FROM %s.connections", HistoryDatabase)
 	return db.ExecuteWrite(ctx, query)
 }
@@ -466,6 +476,10 @@ func (db *Database) RemoveAllHistoryData(ctx context.Context) error {
 // RemoveHistoryForProfile removes all connections from the history database
 // for a given profile ID (source/id).
 func (db *Database) RemoveHistoryForProfile(ctx context.Context, profileID string) error {
+	// Set the cutoff first, so that no old connection is saved after the delete.
+	if err := db.recordHistoryCutoff(ctx, profileID); err != nil {
+		return err
+	}
 	query := fmt.Sprintf("DELETE FROM %s.connections WHERE profile = :profile", HistoryDatabase)
 	return db.ExecuteWrite(ctx, query, orm.WithNamedArgs(map[string]any{
 		":profile": profileID,
@@ -525,7 +539,7 @@ func (db *Database) CleanupHistory(ctx context.Context) error {
 
 	var (
 		// Get global retention days - do not delete in case of error.
-		globalRetentionDays = config.GetAsInt(profile.CfgOptionKeepHistoryKey, 0)()
+		globalRetentionDays = cappedRetentionDays(config.GetAsInt(profile.CfgOptionKeepHistoryKey, 0)())
 
 		profileName   string
 		retentionDays int64
@@ -539,7 +553,7 @@ func (db *Database) CleanupHistory(ctx context.Context) error {
 		p, err := profile.GetLocalProfile(id, nil, nil)
 		if err == nil {
 			profileName = p.String()
-			retentionDays = p.LayeredProfile().KeepHistory()
+			retentionDays = cappedRetentionDays(p.LayeredProfile().KeepHistory())
 		} else {
 			// Getting profile failed, fallback to global setting.
 			tracer.Errorf("history: failed to load profile for id %s: %s", id, err)
@@ -558,7 +572,7 @@ func (db *Database) CleanupHistory(ctx context.Context) error {
 		// TODO: count cleared connections
 		threshold := time.Now().Add(-1 * time.Duration(retentionDays) * time.Hour * 24)
 		if err := db.ExecuteWrite(ctx,
-			"DELETE FROM history.connections WHERE profile = :profile AND active = FALSE AND datetime(started) < datetime(:threshold)",
+			historyPurgeQuery,
 			orm.WithNamedArgs(map[string]any{
 				":profile":   row.Profile,
 				":threshold": threshold.Format(orm.SqliteTimeFormat),
@@ -693,6 +707,12 @@ func (db *Database) Save(ctx context.Context, conn Conn, enableHistory bool) err
 	}
 
 	for _, dbName := range dbNames {
+		if dbName == HistoryDatabase {
+			if err := db.keepSupersededHistoryRow(values); err != nil {
+				return err
+			}
+		}
+
 		sql := fmt.Sprintf(
 			`INSERT INTO %s.connections (%s)
 				VALUES(%s)

@@ -104,6 +104,8 @@ func prep() error {
 		return false, err
 	})
 
+	prepWireGuardWatch()
+
 	module.instance.Network().EventConnectionReattributed.AddCallback("reset connection verdicts after connection re-attribution", func(wc *mgr.WorkerCtx, connID string) (cancel bool, err error) {
 		// Expected event data: connection ID.
 		resetSingleConnectionVerdict(connID)
@@ -116,6 +118,7 @@ func prep() error {
 func start() error {
 	getConfig()
 	startAPIAuth()
+	startDeviceStateWatch()
 
 	module.mgr.Go("packet handler", packetHandler)
 	module.mgr.Go("bandwidth update handler", bandwidthUpdateHandler)
@@ -129,6 +132,7 @@ func start() error {
 }
 
 func stop() error {
+	stopDeviceStateWatch()
 	return nil
 }
 

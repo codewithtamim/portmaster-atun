@@ -29,7 +29,7 @@ const obsoleteEntriesCutoffMargin = time.Minute
 // tryListUpdate wraps performUpdate but ensures the module's
 // error state is correctly set or resolved.
 func tryListUpdate(ctx context.Context) error {
-	err := performUpdate(ctx)
+	err := runListUpdate(ctx)
 	if err != nil {
 		// Check if we are shutting down, as to not raise a false alarm.
 		if module.mgr.IsDone() {
@@ -68,6 +68,7 @@ func performUpdate(ctx context.Context) error {
 		return nil
 	}
 	defer updateInProgress.UnSet()
+	defer endCacheLoad()
 
 	// First, update the list index.
 	err := updateListIndex()
@@ -86,13 +87,18 @@ func performUpdate(ctx context.Context) error {
 		return nil
 	}
 
+	if err := beginCacheLoad(upgradables); err != nil {
+		return err
+	}
+
 	cleanupRequired := false
 	filterToUpdate := defaultFilter
 
 	// Every entry written by this update has a newer timestamp than this.
 	// The cleanup uses it to tell obsolete entries from current ones,
 	// regardless of how long processing takes (slow disk, system sleep).
-	updateStartedAt := time.Now()
+	// A resumed import keeps its original start time.
+	updateStartedAt := beginImport(upgradables, time.Now())
 
 	// perform the actual upgrade by processing each file
 	// in the returned order.
@@ -169,6 +175,7 @@ func performUpdate(ctx context.Context) error {
 		log.Errorf("intel/filterlists: failed to save cache database version: %s", err)
 	} else {
 		log.Infof("intel/filterlists: successfully migrated cache database to %s", highestVersion.Version)
+		finishImport()
 	}
 
 	// The list update succeeded, resolve any states.

@@ -65,6 +65,8 @@ type tcpResolverConn struct {
 	heartbeat chan struct{}
 	// abandoned signifies if the resolver conn has been abandoned.
 	abandoned *abool.AtomicBool
+	// lastRead is used to detect a silent connection. (Android only)
+	lastRead lastReadTime
 }
 
 // tcpQuery holds the query information for a tcpResolverConn.
@@ -224,7 +226,7 @@ func (tr *TCPResolver) Query(ctx context.Context, q *Query) (*RRCache, error) {
 	queryStarted := time.Now()
 
 	// Get resolver connection.
-	resolverConn, err := tr.getOrCreateResolverConn(ctx)
+	resolverConn, err := tr.getSharedResolverConn(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -255,6 +257,7 @@ func (tr *TCPResolver) Query(ctx context.Context, q *Query) (*RRCache, error) {
 	case <-module.mgr.Done():
 		return nil, ErrShuttingDown
 	case <-time.After(defaultRequestTimeout):
+		tr.tcpReplyTimedOut(resolverConn)
 		return nil, ErrTimeout
 	}
 
@@ -262,7 +265,7 @@ func (tr *TCPResolver) Query(ctx context.Context, q *Query) (*RRCache, error) {
 	if reply == nil {
 		// Resolver is shutting down. The Portmaster may be shutting down, or
 		// there is a connection error.
-		return nil, ErrFailure
+		return tr.retryClosedConn(ctx, q)
 	}
 
 	// Check if the reply was blocked upstream.
@@ -306,11 +309,11 @@ func (tr *TCPResolver) dial(ctx context.Context) (*dns.Conn, error) {
 		// Dial with a copy of the client: the shared one may be in use by
 		// other goroutines and must not be changed.
 		dnsClient := *tr.dnsClient
-		dnsClient.Dialer = &net.Dialer{
+		dnsClient.Dialer = routeResolverDialer(&net.Dialer{
 			LocalAddr: localAddr,
 			Timeout:   tcpConnectionEstablishmentTimeout,
 			KeepAlive: defaultClientTTL,
-		}
+		})
 
 		// The pre-authenticated port, if there is one. The first packet
 		// consumes the pre-authentication: after a successful dial it is
@@ -514,6 +517,7 @@ func (trc *tcpResolverConn) reader(workerCtx *mgr.WorkerCtx) error {
 			trc.logConnectionError(err, true)
 			return nil
 		}
+		trc.lastRead.update()
 		trc.responses <- msg
 	}
 }
